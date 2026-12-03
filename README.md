@@ -1,10 +1,26 @@
 # Voltronic / MPP Solar Inverter — Home Assistant Add-on
 
-[![License](https://img.shields.io/github/license/m-byte/voltronic-homeassistant.svg)](LICENSE)
+[![License](https://img.shields.io/github/license/Stuey74/voltronic-homeassistant.svg)](LICENSE)
 
 A Home Assistant **add-on** that monitors and controls Voltronic / Axpert / MPP Solar / Voltacon / Effekta and other OEM inverters over their RS232 or USB port, exposing grid/PV/load/battery voltages, currents, power, state-of-charge and lifetime energy counters as Home Assistant sensors (via MQTT auto-discovery). It can also send commands back to the inverter from Home Assistant.
 
 > **Based on [ned-kelly/docker-voltronic-homeassistant](https://github.com/ned-kelly/docker-voltronic-homeassistant)**, repackaged as a native Home Assistant add-on. See [Credits](#credits) for the full lineage.
+
+## About this fork
+
+This repository is a maintained fork of [m-byte/voltronic-homeassistant](https://github.com/m-byte/voltronic-homeassistant).
+
+It includes a serial communication fix for Voltronic-compatible inverters connected through native RS232 or USB-to-serial interfaces.
+
+The fix was developed and successfully tested using:
+
+- KODAK King OG-PLUS5.48 inverter
+- Home Assistant OS running in a KVM virtual machine
+- Rocky Linux 9 virtualisation host
+- Native RS232 serial port passed through as `/dev/ttyS1`
+- MQTT automatic sensor discovery
+
+The serial add-on includes this fix from version **1.1.2**.
 
 By setting values over MQTT you can build automations such as:
 
@@ -24,15 +40,101 @@ _Example Grafana summary for deep-diving historical data._
 - The [MQTT integration](https://www.home-assistant.io/integrations/mqtt/) configured (e.g. the Mosquitto broker add-on) — the add-on requests MQTT automatically.
 - A Voltronic / Axpert / MPP Solar based inverter connected to the Home Assistant host via USB or RS232.
 
-## Install
+## Installation
 
-1. **Add this repository:** Settings → Add-ons → Add-on Store → ⋮ (top right) → **Repositories** → paste
-   `https://github.com/m-byte/voltronic-homeassistant` → **Add**.
-2. **Install the variant** that matches how your inverter is connected:
-   - **Voltronic Inverter (USB / HID)** — inverters that show up as `/dev/hidraw*` (most USB-connected Voltronic/Axpert units).
-   - **Voltronic Inverter (Serial)** — RS232 or USB-serial adapters (`/dev/ttyUSB*`, `/dev/ttyS*`).
-3. Open the add-on's **Configuration** tab, pick your inverter from the **device** dropdown, and adjust the other options if needed.
-4. **Start** the add-on. Sensors register themselves via MQTT discovery — you don't need to define any sensors manually.
+1. In Home Assistant, navigate to Settings → Apps (called Add-ons in older versions) → App Store.
+2. Open the three-dot menu and select Repositories.
+3. Add the following repository:
+
+   https://github.com/Stuey74/voltronic-homeassistant
+
+4. Install the variant that matches your inverter connection:
+   - **Voltronic Inverter (USB / HID)** — for USB HID devices such as `/dev/hidraw0`.
+   - **Voltronic Inverter (Serial)** — for native RS232 or USB-to-serial devices such as `/dev/ttyS1` or `/dev/ttyUSB0`.
+5. Open the app's Configuration tab and select the appropriate device.
+6. Save the configuration and start the app.
+7. Check the app logs for successful inverter communication.
+8. Verify that the inverter sensors appear in Home Assistant through MQTT automatic discovery.
+
+For native RS232 connections, use serial version 1.1.2 or later to benefit from the serial raw-mode fix.
+
+## Serial communication fix (v1.1.2)
+
+### Symptoms
+
+Some native RS232 connections may experience:
+
+- Inverter polling timeouts.
+- Missing response terminators.
+- Failed QMOD and QPIGS queries.
+- Missing or unavailable MQTT sensor readings.
+
+### Cause
+
+The Linux terminal line discipline can translate or process characters received from the inverter.
+
+Voltronic inverter communication requires the original response bytes, including carriage return (CR) terminators, to be preserved.
+
+### Solution
+
+The serial poller has been patched to:
+
+- Configure the serial interface in raw mode using `cfmakeraw()`.
+- Explicitly configure the input baud rate using `cfsetispeed()`.
+- Retain explicit output baud rate configuration.
+- Flush both input and output queues using `TCIOFLUSH`.
+
+The patch is automatically applied during the serial app's Docker build.
+
+No manual modification or recompilation is required after installation.
+
+### Tested results
+
+Testing with a KODAK King OG-PLUS5.48 inverter confirmed:
+
+- Successful QMOD responses.
+- Successful QPIGS responses.
+- Correct inverter operating mode reporting.
+- Successful MQTT sensor publication.
+- Successful Home Assistant MQTT discovery.
+
+Patch source: [serial-raw-mode.patch](voltronic-tty/serial-raw-mode.patch)
+
+## Troubleshooting
+
+### Serial device not available
+
+- Verify that the serial device is visible to Home Assistant.
+- Check that the correct device is selected in the configuration.
+- For virtual machines, verify that serial port passthrough is correctly configured.
+- Ensure that no other application is using the serial port.
+
+### Inverter polling timeouts
+
+- Verify that serial version 1.1.2 or later is installed.
+- Check the RS232 cable and inverter connection.
+- Confirm that the correct serial device is selected.
+- Check the app logs for QMOD and QPIGS responses.
+
+### MQTT sensors not appearing
+
+- Verify that the MQTT broker is running.
+- Confirm that the Home Assistant MQTT integration is configured.
+- Check that the inverter is responding successfully.
+- Check the app logs for MQTT publishing errors.
+
+### Migrating from the upstream repository
+
+If an older version is already installed:
+
+1. Back up your existing app configuration.
+2. Stop the existing inverter app.
+3. Add this fork's repository.
+4. Install the appropriate variant, if available separately.
+5. Restore or verify your configuration.
+6. Start the app and check the logs and MQTT sensors.
+
+Do not run two instances against the same serial device simultaneously.
 
 ## Configuration
 
@@ -97,6 +199,14 @@ voltronic-hidraw/   config.yaml   Dockerfile   common/  (submodule)
 voltronic-tty/      config.yaml   Dockerfile   common/  (submodule)
 ```
 
+The Serial variant applies a local serial communication patch before compiling the inverter poller.
+
+The patch is maintained in this repository at:
+
+`voltronic-tty/serial-raw-mode.patch`
+
+It is automatically applied by the Serial variant's Dockerfile. The USB / HID variant is not affected by this serial-specific patch.
+
 To build/run the poller standalone (Linux / macOS / Windows via Cygwin), clone the common repo and:
 
 ```
@@ -115,6 +225,9 @@ This project builds on the work of others:
 
 - **[ned-kelly/docker-voltronic-homeassistant](https://github.com/ned-kelly/docker-voltronic-homeassistant)** — the original Home Assistant / MQTT project this add-on is forked from.
 - **[manio/skymax-demo](https://github.com/manio/skymax-demo)** — the `inverter_poller` is derived from this C monitoring application ([background article](https://skyboo.net/2017/03/monitoring-voltronic-power-axpert-mex-inverter-under-linux/)).
+
+- **[m-byte/voltronic-homeassistant](https://github.com/m-byte/voltronic-homeassistant)** — upstream Home Assistant add-on packaging and integration.
+- **[Stuey74/voltronic-homeassistant](https://github.com/Stuey74/voltronic-homeassistant)** — serial raw-mode communication fix, version 1.1.2 integration, testing and fork maintenance.
 
 ## Related projects
 
