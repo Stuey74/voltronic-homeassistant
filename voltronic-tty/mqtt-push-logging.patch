@@ -1,0 +1,5 @@
+--- a/inverter-mqtt/entrypoint.sh
++++ b/inverter-mqtt/entrypoint.sh
+@@ -1,1 +1,1 @@
+-watch -n "$POLL_INTERVAL" /opt/inverter-mqtt/mqtt-push.sh > /dev/null 2>&1
++watch -n "$POLL_INTERVAL" '/opt/inverter-mqtt/mqtt-push.sh 2>/proc/1/fd/2' > /dev/null 2>&1
